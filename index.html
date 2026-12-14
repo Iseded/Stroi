@@ -1,0 +1,657 @@
+<!-- ... existing code ... -->
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>ПРОРАБ 3D — Симулятор Строителя</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      background-color: #090d16;
+      font-family: 'Inter', sans-serif;
+      color: #f8fafc;
+    }
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .hazard-border {
+      background: repeating-linear-gradient(
+        -45deg,
+        #f59e0b,
+        #f59e0b 10px,
+        #18181b 10px,
+        #18181b 20px
+      );
+    }
+    .hud-panel {
+      background: rgba(15, 20, 30, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+    .slot-active {
+      border-color: #f59e0b !important;
+      background: rgba(245, 158, 11, 0.28) !important;
+      transform: translateY(-4px) scale(1.04);
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.45);
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .safe-top {
+      top: max(0.5rem, env(safe-area-inset-top));
+    }
+    .safe-left {
+      left: max(0.5rem, env(safe-area-inset-left));
+    }
+    .safe-right {
+      right: max(0.5rem, env(safe-area-inset-right));
+    }
+    .safe-bottom {
+      bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
+    @keyframes pulse-hint {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.03); }
+    }
+    .pulse-hint {
+      animation: pulse-hint 1.8s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="w-screen h-[100dvh] relative overflow-hidden">
+
+  <!-- OFFLINE THREE.JS FALLBACK BANNER -->
+  <div id="webgl-error" class="hidden fixed inset-0 bg-zinc-950 text-white z-[2000] flex flex-col items-center justify-center p-6 text-center">
+    <div class="text-4xl mb-3">⚠️</div>
+    <h2 class="text-xl font-bold text-amber-400">Не удалось загрузить 3D-движок Three.js</h2>
+    <p class="text-sm text-zinc-300 mt-2 max-w-md">Проверьте подключение к интернету для загрузки библиотеки Three.js и обновите страницу.</p>
+  </div>
+
+  <!-- 3D VIEWPORT CANVAS -->
+  <canvas id="game-canvas" class="block w-full h-full touch-none"></canvas>
+
+  <!-- CENTER CROSSHAIR & CONTEXT PROMPT -->
+  <div id="crosshair-container" class="pointer-events-none fixed inset-0 flex flex-col items-center justify-center z-10 px-4">
+    <div id="crosshair" class="relative w-6 h-6 flex items-center justify-center">
+      <div class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#f59e0b]"></div>
+      <div class="absolute top-0 w-0.5 h-1.5 bg-amber-400/80"></div>
+      <div class="absolute bottom-0 w-0.5 h-1.5 bg-amber-400/80"></div>
+      <div class="absolute left-0 h-0.5 w-1.5 bg-amber-400/80"></div>
+      <div class="absolute right-0 h-0.5 w-1.5 bg-amber-400/80"></div>
+    </div>
+
+    <div id="context-prompt" class="hidden mt-3 px-3 py-1.5 rounded-lg bg-zinc-950/90 border border-amber-500/50 text-[11px] sm:text-xs font-medium text-amber-200 shadow-lg flex items-center gap-2 max-w-[90vw]">
+      <span id="context-key" class="px-1.5 py-0.5 rounded bg-amber-500 text-zinc-950 font-bold font-mono-tech text-[10px] shrink-0">ЛКМ</span>
+      <span id="context-text" class="truncate">Уложить кирпич</span>
+    </div>
+
+    <div id="ruler-hud" class="hidden mt-2 px-3 py-1 rounded bg-sky-950/90 border border-sky-400/60 text-[11px] sm:text-xs font-mono-tech text-sky-300">
+      Замер: 0.00 м
+    </div>
+  </div>
+
+  <!-- TOP-LEFT: FOREMAN TABLET (STAGES & PROGRESS) -->
+  <aside id="foreman-tablet" class="fixed safe-top safe-left w-64 sm:w-80 max-w-[calc(100vw-1rem)] hud-panel rounded-2xl overflow-hidden z-20 transition-all duration-200">
+    <div class="h-1.5 w-full hazard-border"></div>
+    <div class="p-2.5 sm:p-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <button type="button" id="btn-tablet-header-toggle" class="cursor-pointer flex items-center gap-1.5 text-left min-h-[32px]">
+          <span class="text-amber-400 text-sm sm:text-base">📋</span>
+          <h1 class="font-extrabold text-[11px] sm:text-xs uppercase tracking-wider text-amber-400">Планшет [Tab]</h1>
+        </button>
+        <span id="overall-progress-badge" class="font-mono-tech text-[11px] sm:text-xs font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">0%</span>
+      </div>
+
+      <div id="tablet-body" class="mt-2">
+        <div class="bg-zinc-950/85 rounded-xl p-2 sm:p-2.5 border border-zinc-800 mb-2">
+          <div class="flex items-center justify-between text-[10px] sm:text-[11px] text-zinc-400">
+            <span id="stage-label">ЭТАП 1 ИЗ 6</span>
+            <span id="stage-percent" class="font-mono-tech text-amber-400 font-bold">0%</span>
+          </div>
+          <div id="stage-title" class="font-bold text-xs sm:text-sm text-white mt-0.5">Этап 1: Фундамент</div>
+          <p id="stage-desc" class="text-[10px] sm:text-[11px] text-zinc-300 mt-1 leading-snug">
+            Инструмент [1]: Залейте бетоном все секции основания коттеджа.
+          </p>
+          <div class="w-full h-1.5 sm:h-2 bg-zinc-800 rounded-full overflow-hidden mt-1.5 sm:mt-2">
+            <div id="stage-bar" class="h-full bg-gradient-to-r from-amber-500 to-yellow-400 transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="stages-list" class="space-y-1 text-[11px] max-h-28 sm:max-h-40 overflow-y-auto"></div>
+
+        <div class="mt-2 pt-2 border-t border-zinc-800 flex items-center justify-between gap-1">
+          <button type="button" id="btn-prev-stage" class="cursor-pointer min-h-[36px] px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-[11px] text-zinc-300 transition">← Пред.</button>
+          <button type="button" id="btn-show-guides" class="cursor-pointer min-h-[36px] px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 border border-amber-500/40 text-[10px] sm:text-[11px] text-amber-300 font-medium transition">
+            Сетка [H]: ВКЛ
+          </button>
+          <button type="button" id="btn-next-stage" class="cursor-pointer min-h-[36px] px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-[11px] text-zinc-300 transition">След. →</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- TOP-RIGHT: BUDGET, TIME OF DAY & CONTROLS -->
+  <aside class="fixed safe-top safe-right flex flex-col items-end gap-1.5 sm:gap-2 z-20 pointer-events-none">
+    <div class="hud-panel rounded-2xl px-2.5 sm:px-4 py-1.5 sm:py-2.5 flex items-center gap-2 sm:gap-3.5 pointer-events-auto">
+      <div class="hidden sm:block">
+        <div class="text-[10px] uppercase tracking-wider text-zinc-400">Бюджет</div>
+        <div class="font-mono-tech text-base sm:text-lg font-extrabold text-emerald-400 flex items-center gap-1">
+          <span id="budget-value">150 000</span>
+          <span class="text-xs text-emerald-500">₽</span>
+        </div>
+      </div>
+
+      <div class="hidden sm:block h-7 w-px bg-zinc-700"></div>
+
+      <div class="flex items-center gap-1 sm:gap-1.5">
+        <button type="button" id="btn-tablet-toggle" class="cursor-pointer min-h-[40px] px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 border border-zinc-700 text-xs font-medium text-zinc-200 transition" title="Планшет (Tab)">
+          📋
+        </button>
+
+        <button type="button" id="btn-touch-toggle" class="cursor-pointer min-h-[40px] px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 border border-zinc-700 text-xs font-medium text-sky-300 transition" title="Сенсорное управление">
+          📱
+        </button>
+
+        <button type="button" id="btn-time" class="cursor-pointer min-h-[40px] px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 border border-zinc-700 text-xs font-medium text-amber-300 transition flex items-center gap-1" title="День/Ночь (L)">
+          <span id="time-icon">☀️</span>
+          <span id="time-label" class="hidden md:inline">День</span>
+        </button>
+
+        <button type="button" id="btn-sound" class="cursor-pointer min-h-[40px] min-w-[40px] p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 border border-zinc-700 text-xs text-zinc-200 transition flex items-center justify-center" title="Звук">
+          🔊
+        </button>
+
+        <button type="button" id="btn-pause-menu" class="cursor-pointer min-h-[40px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-zinc-950 font-bold text-xs transition shadow">
+          Меню
+        </button>
+      </div>
+    </div>
+
+    <!-- Active Tool Sub-mode / Material Badge -->
+    <div id="tool-mode-panel" class="hud-panel rounded-xl px-2.5 sm:px-3.5 py-1.5 flex items-center gap-2 text-[11px] sm:text-xs pointer-events-auto">
+      <span class="text-zinc-400 hidden sm:inline">Материал [R]:</span>
+      <span id="tool-mode-name" class="font-bold text-amber-300 max-w-[140px] sm:max-w-none truncate">Заливка бетона М300</span>
+      <span id="tool-mode-swatch" class="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded border border-white/40 bg-zinc-400 shrink-0"></span>
+    </div>
+
+    <!-- Live Diagnostics Banner (compact on mobile) -->
+    <div id="systems-status" class="hidden sm:flex hud-panel rounded-xl px-3.5 py-2 text-[11px] items-center gap-3 pointer-events-auto">
+      <div class="flex items-center gap-1.5">
+        <span id="elec-led" class="w-2.5 h-2.5 rounded-full bg-zinc-600"></span>
+        <span class="text-zinc-300">220В: <b id="elec-text" class="text-zinc-400">0/5 узлов</b></span>
+      </div>
+      <div class="h-3.5 w-px bg-zinc-700"></div>
+      <div class="flex items-center gap-1.5">
+        <span id="water-led" class="w-2.5 h-2.5 rounded-full bg-zinc-600"></span>
+        <span class="text-zinc-300">Вода: <b id="water-text" class="text-zinc-400">0/4 узлов</b></span>
+      </div>
+    </div>
+
+    <!-- Camera Mode Hint Badge (Desktop) -->
+    <div id="camera-mode-badge" class="hidden md:block hud-panel rounded-xl px-3 py-1.5 text-[11px] text-sky-300 border-sky-500/40 pointer-events-auto">
+      Обзор: <b>Зажмите ЛКМ и тяните</b> (или кликните для захвата мыши)
+    </div>
+  </aside>
+
+  <!-- NOTIFICATION TOAST -->
+  <div id="toast-banner" class="pointer-events-none fixed top-20 sm:top-24 left-1/2 -translate-x-1/2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-zinc-950/95 border-2 border-amber-500 text-amber-200 font-semibold text-xs shadow-2xl opacity-0 transition-opacity duration-300 z-30 text-center max-w-[90vw]">
+    Этап завершён! +25 000 ₽
+  </div>
+
+  <!-- MOBILE / TOUCH CONTROLS LAYER (iPhone Safari & Android Chrome) -->
+  <div id="mobile-controls-layer" class="hidden fixed inset-0 pointer-events-none z-20">
+    <!-- Left Virtual Joystick Zone (Bottom-Left) -->
+    <div id="joystick-zone" class="pointer-events-auto fixed left-3 sm:left-6 bottom-24 sm:bottom-28 w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-zinc-950/45 border-2 border-amber-400/35 backdrop-blur-sm flex items-center justify-center touch-none">
+      <div class="w-20 h-20 rounded-full border border-dashed border-amber-400/25 pointer-events-none"></div>
+      <div id="joystick-knob" class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-br from-amber-400 to-amber-600 border-2 border-white/70 shadow-lg pointer-events-none transition-transform duration-75"></div>
+      <span class="absolute -top-5 text-[10px] font-bold uppercase tracking-wider text-amber-300/80 pointer-events-none">Движение</span>
+    </div>
+
+    <!-- Right Action Buttons Cluster (Bottom-Right) -->
+    <div class="pointer-events-auto fixed right-3 sm:right-6 bottom-24 sm:bottom-28 flex flex-col items-end gap-2.5 touch-none">
+      <!-- Secondary Row: Material [R] + Demolish + Jump -->
+      <div class="flex items-center gap-2">
+        <button type="button" id="mob-btn-mode" class="min-w-[48px] min-h-[48px] px-3 rounded-2xl bg-zinc-900/90 active:bg-amber-500 active:text-zinc-950 border border-amber-500/50 text-amber-300 font-bold text-xs shadow-lg flex flex-col items-center justify-center">
+          <span>🔄</span>
+          <span class="text-[9px]">Цвет/Тип</span>
+        </button>
+
+        <button type="button" id="mob-btn-demolish" class="min-w-[48px] min-h-[48px] px-3 rounded-2xl bg-rose-950/85 active:bg-rose-600 border border-rose-500/50 text-rose-200 font-bold text-xs shadow-lg flex flex-col items-center justify-center">
+          <span>🗑️</span>
+          <span class="text-[9px]">Убрать</span>
+        </button>
+
+        <button type="button" id="mob-btn-jump" class="min-w-[54px] min-h-[54px] px-3 rounded-2xl bg-sky-950/85 active:bg-sky-500 active:text-zinc-950 border border-sky-400/60 text-sky-200 font-extrabold text-xs shadow-lg flex flex-col items-center justify-center">
+          <span>⬆️</span>
+          <span class="text-[10px]">Прыжок</span>
+        </button>
+      </div>
+
+      <!-- Primary Build / Interact Button -->
+      <button type="button" id="mob-btn-build" class="min-w-[144px] min-h-[58px] px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 active:scale-95 border-2 border-amber-200 text-zinc-950 font-extrabold text-sm uppercase tracking-wide shadow-[0_6px_25px_rgba(245,158,11,0.5)] flex items-center justify-center gap-2">
+        <span class="text-lg">🔨</span>
+        <span>СТРОИТЬ</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- BOTTOM HOTBAR: 7 CONSTRUCTION TOOLS (Touch-Scrollable on Narrow Phones) -->
+  <footer class="fixed safe-bottom left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 w-full max-w-[98vw] sm:w-auto px-1">
+    <div class="hud-panel rounded-2xl p-1.5 sm:p-2 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar max-w-full">
+      <button type="button" data-tool="0" id="slot-0" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[1]</span><span>🏗️</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Фундамент</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Бетон/Копка</div>
+      </button>
+
+      <button type="button" data-tool="1" id="slot-1" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[2]</span><span>🧱</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Кладка</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Кирпич/Блок</div>
+      </button>
+
+      <button type="button" data-tool="2" id="slot-2" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[3]</span><span>🪚</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Кровля</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Брус и Пила</div>
+      </button>
+
+      <button type="button" data-tool="3" id="slot-3" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[4]</span><span>⚡</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Электрика</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Кабель/Щит</div>
+      </button>
+
+      <button type="button" data-tool="4" id="slot-4" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[5]</span><span>🔧</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Сантехника</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Трубы/Ключ</div>
+      </button>
+
+      <button type="button" data-tool="5" id="slot-5" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[6]</span><span>🖌️</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Отделка</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Шпатель/Валик</div>
+      </button>
+
+      <button type="button" data-tool="6" id="slot-6" class="tool-slot cursor-pointer shrink-0 min-h-[48px] w-16 sm:w-20 py-1.5 sm:py-2 px-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/90 flex flex-col items-center transition">
+        <div class="w-full flex justify-between items-center px-1 text-[10px] font-mono-tech text-amber-400 font-bold">
+          <span>[7]</span><span>📏</span>
+        </div>
+        <div class="text-[11px] font-bold text-white mt-0.5 truncate w-full text-center">Нивелир</div>
+        <div class="text-[9px] text-zinc-400 truncate w-full text-center hidden sm:block">Рулетка/Осмотр</div>
+      </button>
+    </div>
+
+    <div class="hidden md:flex px-3 py-1 rounded-full bg-zinc-950/85 border border-zinc-800 text-[10px] text-zinc-300 flex-wrap justify-center gap-3">
+      <span><b class="text-amber-400">WASD</b> Ходьба</span>
+      <span><b class="text-amber-400">Space</b> Прыжок</span>
+      <span><b class="text-amber-400">Shift</b> Бег</span>
+      <span><b class="text-amber-400">ЛКМ</b> Монтаж</span>
+      <span><b class="text-amber-400">ПКМ</b> Демонтаж</span>
+      <span><b class="text-amber-400">R</b> Материал</span>
+      <span><b class="text-amber-400">L</b> День/Ночь</span>
+    </div>
+  </footer>
+
+  <!-- START / PAUSE OVERLAY MODAL -->
+  <div id="start-overlay" style="z-index: 1000; pointer-events: auto;" class="fixed inset-0 bg-zinc-950/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div class="max-w-2xl w-full hud-panel rounded-3xl overflow-hidden border-2 border-amber-500/70 my-auto">
+      <div class="h-2.5 w-full hazard-border"></div>
+      <div class="p-4 sm:p-8 text-center">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px] sm:text-xs font-bold mb-2 sm:mb-3">
+          <span>👷</span>
+          <span>3D СИМУЛЯТОР СТРОИТЕЛЯ • ПК / iPhone / Android</span>
+        </div>
+        <h2 class="text-xl sm:text-3xl font-extrabold text-white tracking-tight">ПРОРАБ 3D: Полный Цикл Строительства</h2>
+        <p class="text-xs sm:text-sm text-zinc-300 mt-2 leading-relaxed">
+          Постройте двухэтажный коттедж с нуля: фундамент, кирпичная и газоблочная кладка, кровля, электрика 220В, сантехника, штукатурка и покраска!
+        </p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left mt-4 bg-zinc-950/85 p-3 rounded-2xl border border-zinc-800 text-[11px] sm:text-xs">
+          <div><span class="text-amber-400 font-bold">📱 Телефон:</span> Левый стик — ходьба, правая часть экрана — обзор, кнопка <b>«СТРОИТЬ»</b> — монтаж</div>
+          <div><span class="text-amber-400 font-bold">💻 ПК:</span> <b>WASD</b> — ходьба, <b>Мышь</b> — обзор, <b>ЛКМ/ПКМ</b> — монтаж/демонтаж, <b>1–7</b> — инструменты</div>
+        </div>
+
+        <div class="mt-5 flex flex-wrap gap-2.5 sm:gap-3 justify-center">
+          <button type="button" id="btn-start-game" class="pulse-hint cursor-pointer min-h-[48px] px-6 sm:px-7 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-zinc-950 font-extrabold text-sm tracking-wide uppercase shadow-xl transition">
+            ▶ Начать стройку
+          </button>
+
+          <button type="button" id="btn-brigade-stage" class="cursor-pointer min-h-[48px] px-4 sm:px-5 py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-100 font-semibold text-xs border border-zinc-600 transition">
+            ⚡ Бригада: завершить этап
+          </button>
+
+          <button type="button" id="btn-sandbox-all" class="cursor-pointer min-h-[48px] px-4 sm:px-5 py-3 rounded-2xl bg-emerald-900/60 hover:bg-emerald-800/70 active:scale-95 text-emerald-200 font-semibold text-xs border border-emerald-500/40 transition">
+            🏠 Готовый дом (Песочница)
+          </button>
+
+          <button type="button" id="btn-reset-save" class="cursor-pointer min-h-[48px] px-4 py-3 rounded-2xl bg-rose-950/60 hover:bg-rose-900/70 active:scale-95 text-rose-200 font-semibold text-xs border border-rose-500/40 transition">
+            ↺ Сбросить объект
+          </button>
+        </div>
+
+        <p class="text-[11px] text-zinc-400 mt-3.5">
+          Слева от дома стоят строительные леса с пологими ступенями — по ним удобно подниматься на 2-й этаж и крышу даже с телефона.
+        </p>
+      </div>
+    </div>
+  </div>
+
+<script>
+// ... existing code ...
+    this.isPointerLocked = false;
+    this.isDraggingLook = false;
+    this.dragStartPos = { x: 0, y: 0 };
+    this.lastMousePos = { x: 0, y: 0 };
+    this.didDragMove = false;
+    this.tabletCollapsed = window.innerWidth < 640;
+
+    // Mobile / Touch Controls State (iOS Safari & Android Chrome)
+    this.isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (window.innerWidth <= 900);
+    this.touchControlsVisible = this.isTouchDevice;
+    this.joyInput = { x: 0, y: 0, active: false, touchId: null };
+    this.lookTouch = { active: false, touchId: null, lastX: 0, lastY: 0 };
+
+    // Tools & Sub-modes
+// ... existing code ...
+    this.bindUIButtons();
+    this.bindInputEvents();
+    this.bindTouchControls();
+
+    if (this.tabletCollapsed) {
+      const body = document.getElementById('tablet-body');
+      if (body) body.classList.add('hidden');
+    }
+    this.updateTouchControlsVisibility();
+
+    this.loadProgressFromStorage();
+    this.selectTool(0);
+    this.updateStageUI();
+    this.updateSystemsUI();
+    this.updateBudgetUI();
+
+    this.lastTime = performance.now();
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  /**
+   * ============================================================================
+   * 4. START, MENU & POINTER LOCK (SANDBOX & MOBILE SAFE!)
+   * ============================================================================
+   */
+  startGame() {
+    this.sound.init();
+    this.gameActive = true;
+    const overlay = document.getElementById('start-overlay');
+    if (overlay) {
+      overlay.style.display = 'none';
+      overlay.classList.add('hidden');
+    }
+    if (!this.isTouchDevice) {
+      this.tryRequestPointerLock();
+    }
+  }
+
+  openPauseMenu() {
+    this.gameActive = false;
+    this.isDraggingLook = false;
+    this.joyInput = { x: 0, y: 0, active: false, touchId: null };
+    this.lookTouch = { active: false, touchId: null, lastX: 0, lastY: 0 };
+    this.resetJoystickVisual();
+    try {
+      if (document.pointerLockElement === this.canvas) {
+        document.exitPointerLock();
+      }
+    } catch (e) {}
+    const overlay = document.getElementById('start-overlay');
+    const startBtn = document.getElementById('btn-start-game');
+    if (startBtn) startBtn.textContent = '▶ Продолжить стройку';
+    if (overlay) {
+      overlay.style.display = 'flex';
+      overlay.classList.remove('hidden');
+    }
+  }
+
+  toggleTouchControls() {
+    this.touchControlsVisible = !this.touchControlsVisible;
+    this.updateTouchControlsVisibility();
+  }
+
+  updateTouchControlsVisibility() {
+    const layer = document.getElementById('mobile-controls-layer');
+    const btn = document.getElementById('btn-touch-toggle');
+    if (layer) {
+      layer.classList.toggle('hidden', !this.touchControlsVisible);
+    }
+    if (btn) {
+      btn.classList.toggle('border-amber-400', this.touchControlsVisible);
+      btn.classList.toggle('bg-amber-500/20', this.touchControlsVisible);
+    }
+  }
+
+  resetJoystickVisual() {
+    const knob = document.getElementById('joystick-knob');
+    if (knob) knob.style.transform = 'translate(0px, 0px)';
+  }
+
+  bindTouchControls() {
+    const joyZone = document.getElementById('joystick-zone');
+    const joyKnob = document.getElementById('joystick-knob');
+    const maxRadius = 42;
+
+    if (joyZone && joyKnob) {
+      const updateJoystick = (clientX, clientY) => {
+        const rect = joyZone.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        let dx = clientX - centerX;
+        let dy = clientY - centerY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxRadius) {
+          dx = (dx / dist) * maxRadius;
+          dy = (dy / dist) * maxRadius;
+        }
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        this.joyInput.x = dx / maxRadius;
+        this.joyInput.y = dy / maxRadius;
+      };
+
+      joyZone.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.sound.init();
+        if (this.joyInput.active) return;
+        const t = e.changedTouches[0];
+        this.joyInput.active = true;
+        this.joyInput.touchId = t.identifier;
+        updateJoystick(t.clientX, t.clientY);
+      }, { passive: false });
+
+      joyZone.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.joyInput.active) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === this.joyInput.touchId) {
+            updateJoystick(t.clientX, t.clientY);
+            break;
+          }
+        }
+      }, { passive: false });
+
+      const endJoy = (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === this.joyInput.touchId) {
+            this.joyInput = { x: 0, y: 0, active: false, touchId: null };
+            this.resetJoystickVisual();
+            break;
+          }
+        }
+      };
+      joyZone.addEventListener('touchend', endJoy, { passive: false });
+      joyZone.addEventListener('touchcancel', endJoy, { passive: false });
+    }
+
+    // Touch camera look across the 3D canvas
+    this.canvas.addEventListener('touchstart', (e) => {
+      if (!this.gameActive) return;
+      e.preventDefault();
+      this.sound.init();
+      if (this.lookTouch.active) return;
+      const t = e.changedTouches[0];
+      this.lookTouch = {
+        active: true,
+        touchId: t.identifier,
+        lastX: t.clientX,
+        lastY: t.clientY
+      };
+    }, { passive: false });
+
+    this.canvas.addEventListener('touchmove', (e) => {
+      if (!this.gameActive || !this.lookTouch.active) return;
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === this.lookTouch.touchId) {
+          const dx = t.clientX - this.lookTouch.lastX;
+          const dy = t.clientY - this.lookTouch.lastY;
+          this.lookTouch.lastX = t.clientX;
+          this.lookTouch.lastY = t.clientY;
+          const sens = 0.0052;
+          this.player.yaw -= dx * sens;
+          this.player.pitch -= dy * sens;
+          this.player.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, this.player.pitch));
+          break;
+        }
+      }
+    }, { passive: false });
+
+    const endLook = (e) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === this.lookTouch.touchId) {
+          this.lookTouch.active = false;
+          this.lookTouch.touchId = null;
+          break;
+        }
+      }
+    };
+    this.canvas.addEventListener('touchend', endLook, { passive: false });
+    this.canvas.addEventListener('touchcancel', endLook, { passive: false });
+
+    // Mobile action buttons (instant touchstart response without 300ms delay)
+    const bindMobileBtn = (id, fn) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.sound.init();
+        if (this.gameActive) fn();
+      }, { passive: false });
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.gameActive) fn();
+      });
+    };
+
+    bindMobileBtn('mob-btn-build', () => this.handlePrimaryAction());
+    bindMobileBtn('mob-btn-demolish', () => this.handleSecondaryAction());
+    bindMobileBtn('mob-btn-mode', () => this.cycleToolMode());
+    bindMobileBtn('mob-btn-jump', () => {
+      if (this.player.onGround) {
+        this.player.vel.y = 6.4;
+        this.player.onGround = false;
+      }
+    });
+  }
+
+// ... existing code ...
+    on('btn-prev-stage', () => this.changeStage(-1));
+    on('btn-next-stage', () => this.changeStage(1));
+    on('btn-show-guides', () => this.toggleGuides());
+    on('btn-tablet-toggle', () => this.toggleTablet());
+    on('btn-tablet-header-toggle', () => this.toggleTablet());
+    on('btn-touch-toggle', () => this.toggleTouchControls());
+
+    document.querySelectorAll('.tool-slot').forEach((btn) => {
+// ... existing code ...
+    const move = new THREE.Vector3();
+    if (this.keys['KeyW'] || this.keys['ArrowUp']) move.add(forward);
+    if (this.keys['KeyS'] || this.keys['ArrowDown']) move.sub(forward);
+    if (this.keys['KeyD'] || this.keys['ArrowRight']) move.add(right);
+    if (this.keys['KeyA'] || this.keys['ArrowLeft']) move.sub(right);
+
+    // Combine Virtual Thumbstick input (iPhone / Android)
+    if (this.joyInput.active) {
+      move.addScaledVector(forward, -this.joyInput.y);
+      move.addScaledVector(right, this.joyInput.x);
+    }
+
+    const inputMag = Math.min(1.0, move.length());
+    if (move.lengthSq() > 0) move.normalize();
+
+    const joySprint = this.joyInput.active && Math.hypot(this.joyInput.x, this.joyInput.y) > 0.88;
+    const speed = (this.keys['ShiftLeft'] || this.keys['ShiftRight'] || joySprint) ? 7.4 : 4.8 * Math.max(0.45, inputMag);
+    this.player.vel.x = move.x * speed;
+    this.player.vel.z = move.z * speed;
+
+    this.player.vel.y -= 16.5 * dt;
+// ... existing code ...
+    if (!slot.built) {
+      keyEl.textContent = this.touchControlsVisible ? 'СТРОИТЬ' : 'ЛКМ';
+      textEl.textContent = `Смонтировать: ${slot.label}`;
+    } else if (this.activeTool === 5 && slot.category === 'wall') {
+      keyEl.textContent = this.touchControlsVisible ? 'СТРОИТЬ' : 'ЛКМ';
+      textEl.textContent = `Нанести: ${this.tools[5].modes[this.tools[5].modeIdx].name}`;
+    } else if (this.activeTool === 3 && slot.category === 'elec') {
+      keyEl.textContent = this.touchControlsVisible ? 'СТРОИТЬ' : 'ЛКМ';
+      textEl.textContent = `Проверить напряжение 220В (${slot.label})`;
+    } else if (this.activeTool === 4 && slot.category === 'plumbing') {
+      keyEl.textContent = this.touchControlsVisible ? 'СТРОИТЬ' : 'ЛКМ';
+      textEl.textContent = `Опрессовать систему (${slot.label})`;
+    } else {
+      keyEl.textContent = this.touchControlsVisible ? 'УБРАТЬ' : 'ПКМ';
+      textEl.textContent = `Демонтировать: ${slot.label}`;
+    }
+  }
+
+  loop(now) {
+// ... existing code ...
